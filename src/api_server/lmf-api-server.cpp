@@ -6,6 +6,7 @@
 #include "logger.hpp"
 #include "pistache/endpoint.h"
 #include "pistache/http.h"
+#include "pistache/http_headers.h"
 #include "pistache/router.h"
 #ifdef __linux__
 #include <vector>
@@ -52,6 +53,11 @@ void LMFApiServer::init(size_t thr) {
   opts.maxRequestSize(PISTACHE_SERVER_MAX_PAYLOAD);
   m_httpEndpoint->init(opts);
 
+  Pistache::Rest::Routes::Post(
+      *m_router, "/nlmf-loc/v1/assistance-information-control",
+      Pistache::Rest::Routes::bind(
+          &LMFApiServer::assistance_control_handler, this));
+
   // m_authenticationResultDeletionApiImpl->init();
   // m_defaultApiImpl->init();
   m_determineLocationApiImpl->init();
@@ -69,4 +75,33 @@ void LMFApiServer::start() {
 }
 void LMFApiServer::shutdown() {
   m_httpEndpoint->shutdown();
+}
+
+void LMFApiServer::assistance_control_handler(
+    const Pistache::Rest::Request& request,
+    Pistache::Http::ResponseWriter response) {
+  response.headers().add<Pistache::Http::Header::ContentType>(
+      "application/json");
+  try {
+    const auto body   = nlohmann::json::parse(request.body());
+    const auto result = m_lmf_app->handle_assistance_control(body);
+    const auto code   = result.at("state") == "transfer_failure" ?
+                            Pistache::Http::Code::Bad_Gateway :
+                        result.at("state") == "encoded" ?
+                            Pistache::Http::Code::Ok :
+                            Pistache::Http::Code::Accepted;
+    response.send(code, result.dump());
+  } catch (const nlohmann::json::exception& e) {
+    response.send(
+        Pistache::Http::Code::Bad_Request,
+        nlohmann::json{{"error", e.what()}}.dump());
+  } catch (const std::invalid_argument& e) {
+    response.send(
+        Pistache::Http::Code::Bad_Request,
+        nlohmann::json{{"error", e.what()}}.dump());
+  } catch (const std::exception& e) {
+    response.send(
+        Pistache::Http::Code::Internal_Server_Error,
+        nlohmann::json{{"error", e.what()}}.dump());
+  }
 }

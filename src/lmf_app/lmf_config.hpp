@@ -40,6 +40,7 @@ class lmf_config {
 
   bool register_nrf;
   bool request_trp_info;
+  bool request_prs_info = false;
   bool use_http2;
   uint32_t http_request_timeout;
 };

@@ -22,6 +22,10 @@ void lmf_support_features::from_yaml(const YAML::Node& node) {
     m_request_trp_info.from_yaml(
         node[LMF_CONFIG_SUPPORT_FEATURES_REQUEST_TRP_INFO]);
   }
+  if (node[LMF_CONFIG_SUPPORT_FEATURES_REQUEST_PRS_INFO]) {
+    m_request_prs_info.from_yaml(
+        node[LMF_CONFIG_SUPPORT_FEATURES_REQUEST_PRS_INFO]);
+  }
   if (node[LMF_CONFIG_SUPPORT_FEATURES_DETERMINE_NUM_GNB_INFO]) {
     m_determine_num_gnb.from_yaml(
         node[LMF_CONFIG_SUPPORT_FEATURES_DETERMINE_NUM_GNB_INFO]);
@@ -41,6 +45,12 @@ std::string lmf_support_features::to_string(const std::string& indent) const {
       LMF_CONFIG_SUPPORT_FEATURES_REQUEST_TRP_INFO_LABEL, inner_width,
       request_trp_info_str));
 
+  out.append(indent).append(fmt::format(
+      BASE_FORMATTER, INNER_LIST_ELEM,
+      LMF_CONFIG_SUPPORT_FEATURES_REQUEST_PRS_INFO_LABEL, inner_width,
+      m_request_prs_info.get_value() ? LMF_CONFIG_OPTION_YES_STR :
+                                       LMF_CONFIG_OPTION_NO_STR));
+
   std::string determine_num_gnb_str = m_determine_num_gnb.get_value() ?
                                           LMF_CONFIG_OPTION_YES_STR :
                                           LMF_CONFIG_OPTION_NO_STR;
@@ -54,6 +64,11 @@ std::string lmf_support_features::to_string(const std::string& indent) const {
 //------------------------------------------------------------------------------
 bool lmf_support_features::get_option_request_trp_info() const {
   return m_request_trp_info.get_value();
+}
+
+//------------------------------------------------------------------------------
+bool lmf_support_features::get_option_request_prs_info() const {
+  return m_request_prs_info.get_value();
 }
 
 //------------------------------------------------------------------------------
@@ -354,6 +369,8 @@ void lmf_config_yaml::to_lmf_config(oai::lmf::config::lmf_config& cfg) {
       std::chrono::milliseconds(lmf_local->get_measurement_wait_ms());
   cfg.determine_num_gnb =
       lmf_local->get_support_features().get_option_determine_num_gnb();
+  cfg.request_prs_info =
+      lmf_local->get_support_features().get_option_request_prs_info();
   cfg.request_trp_info =
       lmf_local->get_support_features().get_option_request_trp_info();
 

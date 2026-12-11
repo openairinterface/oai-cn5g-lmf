@@ -30,6 +30,8 @@ pkg_check_modules(lapacke REQUIRED lapacke)
 
 file(GLOB LMF_src_files
   lmf_app.cpp
+  lmf_trp.cpp
+  lmf_assistance.cpp
   lmf_config.cpp
   lmf_config_yaml.cpp 
   task_manager.cpp
@@ -48,4 +50,4 @@ add_library(LMF STATIC ${LMF_src_files})
 target_include_directories(LMF PRIVATE ${blas_INCLUDE_DIRS} ${lapacke_INCLUDE_DIRS})
 
 # Link libraries
-target_link_libraries(LMF PRIVATE NRPPA ${blas_LIBRARIES} ${lapacke_LIBRARIES})
+target_link_libraries(LMF PRIVATE LMF_ASSISTANCE NRPPA ${blas_LIBRARIES} ${lapacke_LIBRARIES})

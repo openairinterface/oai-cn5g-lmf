@@ -44,6 +44,53 @@ void lmf_http2_server::start() {
 
   Logger::lmf_server().info("HTTP2 server being started");
 
+  server.handle(
+      "/nlmf-loc/v1/assistance-information-control",
+      [this](const request& request, const response& response) {
+        auto body      = std::make_shared<std::string>();
+        auto too_large = std::make_shared<bool>(false);
+        request.on_data([this, body, too_large, &request, &response](
+                            const uint8_t* data, std::size_t len) {
+          if (*too_large) return;
+          if (len) {
+            if (body->size() + len > 32768) {
+              *too_large = true;
+              response.write_head(413);
+              response.end();
+              return;
+            }
+            body->append(reinterpret_cast<const char*>(data), len);
+            return;
+          }
+          try {
+            if (request.method() != "POST" ||
+                request.uri().path !=
+                    "/nlmf-loc/v1/assistance-information-control") {
+              response.write_head(405);
+              response.end();
+              return;
+            }
+            const auto result = m_lmf_app->handle_assistance_control(
+                nlohmann::json::parse(*body));
+            const auto code = result.at("state") == "transfer_failure" ? 502 :
+                              result.at("state") == "encoded"          ? 200 :
+                                                                         202;
+            response.write_head(
+                code, {{"content-type", {"application/json", false}}});
+            response.end(result.dump());
+          } catch (const nlohmann::json::exception& e) {
+            response.write_head(400);
+            response.end(nlohmann::json{{"error", e.what()}}.dump());
+          } catch (const std::invalid_argument& e) {
+            response.write_head(400);
+            response.end(nlohmann::json{{"error", e.what()}}.dump());
+          } catch (const std::exception& e) {
+            response.write_head(500);
+            response.end(nlohmann::json{{"error", e.what()}}.dump());
+          }
+        });
+      });
+
   // Default API
   /* TODO: Confirm base uri */
   server.handle(

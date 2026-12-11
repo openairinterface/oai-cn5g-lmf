@@ -22,6 +22,7 @@
 #include "ProblemDetails.h"
 #include "ProtocolIE-Field.h"
 #include "SemipersistentSRS.h"
+#include "../nrppa/RelativeCartesianLocation.h"
 #include "TRP-MeasurementRequestItem.h"
 #include "TRP-MeasurementResponseItem.h"
 #include "TRPInformationTypeResponseItem.h"
@@ -226,7 +227,7 @@ bool LocationDetermination::non_ue_n2_message_transfer(
     NrppaPduShared nrppaPdu, NRPPATransactionID_t const& txnId,
     ProcedureCode_t const& procedureCode,
     std::vector<GlobalRanNodeId> const& globalRanNodeList,
-    SRSConfiguration_t* const ueSrsConfigurationShared) {
+    SRSConfiguration_t* const ueSrsConfigurationShared, bool expect_response) {
   Logger::lmf_app().info("non_ue_n2_message_transfer");
   // xer_fprint(stdout, &asn_DEF_NRPPA_PDU, nrppaPdu.get());
 
@@ -275,6 +276,11 @@ bool LocationDetermination::non_ue_n2_message_transfer(
   n2InfoContent.setNgapIeType(ngapIeType);
   n2InfoContent.setNgapData(ngapData);
 
+  if (!lmf_nrf_inst) {
+    throwHttpError(
+        "non-ue N2 transfer",
+        "LMF NF identity is unavailable; enable NRF registration");
+  }
   NrppaInformation nrppaInformation = {};
   nrppaInformation.setNfId(lmf_nrf_inst->lmf_nf_profile.get_nf_instance_id());
   nrppaInformation.setNrppaPdu(n2InfoContent);
@@ -318,14 +324,16 @@ bool LocationDetermination::non_ue_n2_message_transfer(
   // prepare receiving n2 notification before sending request,
   // because if the amf/gnb is fast the nrppa response
   // can be received before NON_UE_N2_TRANSFER_INITIATED
-  if (auto const& [iter, inserted] =
-          this->nrppa_tId.try_emplace(txnId, procedureCode);
-      !inserted) {
-    throwHttpError(
-        "non-ue n2 message transfer: "s,
-        "nrppa id "s + std::to_string(txnId) + " reuse"s);
+  if (expect_response) {
+    if (auto const& [iter, inserted] =
+            this->nrppa_tId.try_emplace(txnId, procedureCode);
+        !inserted) {
+      throwHttpError(
+          "non-ue n2 message transfer: "s,
+          "nrppa id "s + std::to_string(txnId) + " reuse"s);
+    }
+    lmf_app_inst->insert_nrppaTxnId2supi(txnId, this->supi);
   }
-  lmf_app_inst->insert_nrppaTxnId2supi(txnId, this->supi);
 
   // Send HTTP request
   oai::http::request http_request =
@@ -340,21 +348,22 @@ bool LocationDetermination::non_ue_n2_message_transfer(
   // N2InformationTransferError
   // N2InformationTransferResult
 
-  auto const& rspData_json = nlohmann::json::parse(response);
-  if ((rspData_json.contains("cause") &&
-       (rspData_json["cause"] != "NON_UE_N2_TRANSFER_INITIATED")) ||
-      (rspData_json.contains("result") &&
-       (rspData_json["result"] != "N2_INFO_TRANSFER_INITIATED"))) {
-    this->nrppa_tId.erase(txnId);
-    lmf_app_inst->nrppa_tid_gen.free_uid(txnId);
-
-    auto const& title = "non-ue-n2-message transfer failed"s;
-    auto const& cause =
-        rspData_json.contains("cause") ?
-            non_ue_n2_message_transfer_cause_e2str[rspData_json["cause"]] :
-            "no cause"s;
-    auto const& detail = "supi: '"s + this->supi + "': cause: "s + cause;
-    throwHttpError(title, detail);
+  const auto rspData_json = nlohmann::json::parse(response, nullptr, false);
+  const bool accepted =
+      http_response.status_code >= 200 && http_response.status_code < 300 &&
+      rspData_json.is_object() &&
+      (rspData_json.value("cause", "") == "NON_UE_N2_TRANSFER_INITIATED" ||
+       rspData_json.value("result", "") == "N2_INFO_TRANSFER_INITIATED");
+  if (!accepted) {
+    if (expect_response) {
+      this->nrppa_tId.erase(txnId);
+      lmf_app_inst->erase_nrppaTxnId2Supi(txnId);
+      lmf_app_inst->nrppa_tid_gen.free_uid(txnId);
+    }
+    throwHttpError(
+        "non-ue-n2-message transfer failed",
+        "AMF did not confirm N2 transfer initiation (HTTP " +
+            std::to_string(http_response.status_code) + ")");
   }
 
   return true;
@@ -852,28 +861,34 @@ nlohmann::json LocationDetermination::compute_location(
             "no such trpId: %d attached to gnbId: %d", trpId, gnbId);
         continue;
       }
-      auto const& trp       = gnb.trp.at(trpId);
+      auto const& trp = gnb.trp.at(trpId);
+      if (!trp.relativeCartesianLocation) {
+        Logger::lmf_app().warn(
+            "no Cartesian coordinates for gnbId: %llu trpId: %ld",
+            static_cast<unsigned long long>(gnbId), trpId);
+        continue;
+      }
       auto const unit_scale = relative_cartesian_unit_to_meters(
-          trp.relativeCartesianLocation.xYZunit);
+          trp.relativeCartesianLocation->xYZunit);
       auto const unit =
-          relative_cartesian_unit_name(trp.relativeCartesianLocation.xYZunit);
+          relative_cartesian_unit_name(trp.relativeCartesianLocation->xYZunit);
 
       if (!unit_scale.has_value()) {
         Logger::lmf_app().warn(
             "unsupported trp relative cartesian unit: %ld for gnbId: %llu, "
             "trpId: %ld",
-            trp.relativeCartesianLocation.xYZunit,
+            trp.relativeCartesianLocation->xYZunit,
             static_cast<unsigned long long>(gnbId), trpId);
         continue;
       }
 
       auto const meters_per_unit = unit_scale.value();
       auto const position_m      = std::array<double, 3>{
-          static_cast<double>(trp.relativeCartesianLocation.xvalue) *
+          static_cast<double>(trp.relativeCartesianLocation->xvalue) *
               meters_per_unit,
-          static_cast<double>(trp.relativeCartesianLocation.yvalue) *
+          static_cast<double>(trp.relativeCartesianLocation->yvalue) *
               meters_per_unit,
-          static_cast<double>(trp.relativeCartesianLocation.zvalue) *
+          static_cast<double>(trp.relativeCartesianLocation->zvalue) *
               meters_per_unit};
       trp_pos.push_back(position_m);
 
@@ -885,9 +900,9 @@ nlohmann::json LocationDetermination::compute_location(
             "trpPosMeters(x: %.3f, y: %.3f, z: %.3f), "
             "k%d: %ld",
             static_cast<unsigned long long>(gnbId), trpId,
-            trp.relativeCartesianLocation.xvalue, unit,
-            trp.relativeCartesianLocation.yvalue, unit,
-            trp.relativeCartesianLocation.zvalue, unit, position_m[0],
+            trp.relativeCartesianLocation->xvalue, unit,
+            trp.relativeCartesianLocation->yvalue, unit,
+            trp.relativeCartesianLocation->zvalue, unit, position_m[0],
             position_m[1], position_m[2], k - 1, v);
       }
     }

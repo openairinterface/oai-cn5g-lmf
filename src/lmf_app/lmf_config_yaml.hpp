@@ -30,6 +30,10 @@ constexpr auto LMF_CONFIG_SUPPORT_FEATURES          = "support_features";
 constexpr auto LMF_CONFIG_SUPPORT_FEATURES_LABEL    = "Support Features";
 constexpr auto LMF_CONFIG_SUPPORT_FEATURES_REQUEST_TRP_INFO =
     "Request_trp_info";
+constexpr auto LMF_CONFIG_SUPPORT_FEATURES_REQUEST_PRS_INFO =
+    "request_prs_info";
+constexpr auto LMF_CONFIG_SUPPORT_FEATURES_REQUEST_PRS_INFO_LABEL =
+    "Request PRS Info";
 constexpr auto LMF_CONFIG_SUPPORT_FEATURES_REQUEST_TRP_INFO_LABEL =
     "Request TRP Info";
 constexpr auto LMF_CONFIG_SUPPORT_FEATURES_DETERMINE_NUM_GNB_INFO =
@@ -71,6 +75,7 @@ namespace oai::config {
 class lmf_support_features : public config_type {
  private:
   option_config_value m_request_trp_info{};
+  option_config_value m_request_prs_info{};
   option_config_value m_determine_num_gnb{};
 
  public:
@@ -80,6 +85,7 @@ class lmf_support_features : public config_type {
 
   [[nodiscard]] std::string to_string(const std::string& indent) const override;
   [[nodiscard]] bool get_option_request_trp_info() const;
+  [[nodiscard]] bool get_option_request_prs_info() const;
   [[nodiscard]] bool get_option_determine_num_gnb() const;
 };
 

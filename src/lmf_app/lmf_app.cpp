@@ -49,11 +49,6 @@
 #include "UL-RTOAMeasurement.h"
 #include "ULRTOAMeas.h"
 #include "UnsuccessfulOutcome.h"
-// do not include model GeographicalCoordinates.h
-#include "../nrppa/GeographicalCoordinates.h"
-#include "CoordinateID.h"
-#include "TRPPositionDefinitionType.h"
-#include "TRPPositionReferenced.h"
 #include "lmf_sbi_helper.hpp"
 
 using namespace std;
@@ -138,6 +133,31 @@ void lmf_app::trp_information_request(
                   },
           },
   };
+
+  auto requestedInformation = (TRPInformationRequest_IEs_t*) calloc(
+      1, sizeof(TRPInformationRequest_IEs_t));
+  requestedInformation->id = ProtocolIE_ID_id_TRPInformationTypeListTRPReq;
+  requestedInformation->criticality = Criticality_reject;
+  requestedInformation->value.present =
+      TRPInformationRequest_IEs__value_PR_TRPInformationTypeListTRPReq;
+  auto& requestedTypes =
+      requestedInformation->value.choice.TRPInformationTypeListTRPReq.list;
+
+  // Request the information consumed by handle_trp_information_response().
+  // Omitting the optional TRPList requests information for all TRPs.
+  for (auto type : trp_information_request_types(lmf_cfg.request_prs_info)) {
+    auto item = (TRPInformationTypeItemTRPReq_t*) calloc(
+        1, sizeof(TRPInformationTypeItemTRPReq_t));
+    item->id          = ProtocolIE_ID_id_TRPInformationTypeItem;
+    item->criticality = Criticality_reject;
+    item->value.present =
+        TRPInformationTypeItemTRPReq__value_PR_TRPInformationTypeItem;
+    item->value.choice.TRPInformationTypeItem = type;
+    ASN_SEQUENCE_ADD(&requestedTypes, item);
+  }
+  ASN_SEQUENCE_ADD(
+      &initiatingMessage->value.choice.TRPInformationRequest.protocolIEs.list,
+      requestedInformation);
 
   auto nrppaPdu = (NRPPA_PDU_t*) malloc(sizeof(NRPPA_PDU_t));
   *nrppaPdu     = NRPPA_PDU_t{
@@ -366,6 +386,12 @@ void oai::lmf::app::lmf_app::release_all_n1n2subscriptions() {
 
 //------------------------------------------------------------------------------
 void lmf_app::create_non_ue_subscription() {
+  if (!lmf_nrf_inst) {
+    oai::lmf::api::lmf_sbi_helper::throwHttpError(
+        "non-UE subscription",
+        "LMF NF identity is unavailable; enable NRF registration");
+  }
+
   std::scoped_lock lock(this->m_non_ue_subs);
 
   if (!this->nonUeN2MessageSubscription) {
@@ -450,6 +476,12 @@ void lmf_app::handle_trp_information_response(
         auto const& trpId = trpInformationListMember->tRPInformation.tRP_ID;
         std::optional<GnbId> gnbId;
         Trp trp;
+        try {
+          trp = parse_trp_information(trpInformationListMember->tRPInformation);
+        } catch (const std::invalid_argument& error) {
+          oai::lmf::api::lmf_sbi_helper::throwHttpError(
+              "trp information response", error.what());
+        }
 
         for (auto const& trpInformationItem :
              trpInformationListMember->tRPInformation
@@ -548,84 +580,20 @@ void lmf_app::handle_trp_information_response(
 
             } break;
 
-            case TRPInformationTypeResponseItem_PR_geographicalCoordinates: {
-              auto const& geographicalCoordinates =
-                  trpInformationItem->choice.geographicalCoordinates;
-              auto const& trpPositionDefinitionType =
-                  geographicalCoordinates->tRPPositionDefinitionType;
-              switch (trpPositionDefinitionType.present) {
-                case TRPPositionDefinitionType_PR_referenced: {
-                  auto const& referenced =
-                      trpPositionDefinitionType.choice.referenced;
-                  auto const& referencePoint = referenced->referencePoint;
-                  auto const& referencePointType =
-                      referenced->referencePointType;
-
-                  switch (referencePoint.present) {
-                    case ReferencePoint_PR_relativeCoordinateID: {
-                      trp.relativeCoordinateID =
-                          referencePoint.choice.relativeCoordinateID;
-                    } break;
-
-                    default:
-                      Logger::lmf_app().warn(
-                          "trp information: unhandled ReferencePoint_PR: %d",
-                          referencePoint.present);
-                  }
-
-                  switch (referencePointType.present) {
-                    case TRPReferencePointType_PR_tRPPositionRelativeCartesian: {
-                      trp.relativeCartesianLocation =
-                          *referencePointType.choice
-                               .tRPPositionRelativeCartesian;
-                    } break;
-
-                    default:
-                      Logger::lmf_app().warn(
-                          "trp information: unhandled "
-                          "TRPReferencePointType_PR: %d",
-                          referencePointType.present);
-                  }
-
-                } break;
-
-                default:
-                  Logger::lmf_app().warn(
-                      "trp information: unhandled "
-                      "TRPPositionDefinitionType_PR: %d",
-                      trpPositionDefinitionType.present);
-              }
-            } break;
-
             default:
-              Logger::lmf_app().warn(
-                  "trp information: unhandled TRPInformationItem_PR: %d",
-                  trpInformationItem->present);
+              break;  // Other information is retained by
+                      // parse_trp_information().
           }
         }
 
         if (gnbId.has_value()) {
-          if (this->gnb.at(gnbId.value()).trp.count(trpId) == 0) {
-            Logger::lmf_app().info(
-                "trp information: adding to gnbId: 0x%x trpId: %d coordID: %d "
-                "x: %d y: %d z: %d",
-                gnbId.value(), trpId, trp.relativeCoordinateID,
-                trp.relativeCartesianLocation.xvalue,
-                trp.relativeCartesianLocation.yvalue,
-                trp.relativeCartesianLocation.zvalue);
-            if (auto const& [iter, inserted] =
-                    this->gnb.at(gnbId.value()).trp.try_emplace(trpId, trp);
-                !inserted) {
-              oai::lmf::api::lmf_sbi_helper::throwHttpError(
-                  "trp information response",
-                  "trpId: "s + std::to_string(trpId) + " already inserted"s);
-            }
-          } else {
-            oai::lmf::api::lmf_sbi_helper::throwHttpError(
-                "trp information response",
-                "gnb_id: " + std::to_string(gnbId.value()) + " " +
-                    "trp_id: " + std::to_string(trpId) + " not unique");
-          }
+          Logger::lmf_app().info(
+              "trp information: updating gnbId: 0x%llx trpId: %ld PRS sets: "
+              "%zu",
+              static_cast<unsigned long long>(gnbId.value()), trpId,
+              trp.prs ? trp.prs->size() : 0);
+          this->gnb.at(gnbId.value())
+              .trp.insert_or_assign(trpId, std::move(trp));
         } else {
           oai::lmf::api::lmf_sbi_helper::throwHttpError(
               "trp information", "no gnbId");
@@ -638,6 +606,29 @@ void lmf_app::handle_trp_information_response(
 
 //------------------------------------------------------------------------------
 bool lmf_app::handle_non_ue_n2info_nrppa_notification(NrppaPduShared nrppa) {
+  // Feedback is a separate, RAN-initiated class-2 procedure and has no
+  // transaction-to-UE mapping (TS 38.455 clause 8.4.2).
+  if (nrppa->present == NRPPA_PDU_PR_initiatingMessage &&
+      nrppa->choice.initiatingMessage->procedureCode ==
+          ProcedureCode_id_assistanceInformationFeedback) {
+    const auto& msg = *nrppa->choice.initiatingMessage;
+    if (msg.value.present !=
+        InitiatingMessage__value_PR_AssistanceInformationFeedback)
+      return false;
+    for (const auto* ie :
+         msg.value.choice.AssistanceInformationFeedback.protocolIEs) {
+      if (ie->value.present ==
+          AssistanceInformationFeedback_IEs__value_PR_AssistanceInformationFailureList) {
+        Logger::lmf_app().warn(
+            "Assistance broadcast failure reported for %d posSIB types",
+            ie->value.choice.AssistanceInformationFailureList.list.count);
+      }
+    }
+    Logger::lmf_app().info(
+        "Received assistance information feedback, transaction %ld",
+        msg.nrppatransactionID);
+    return true;
+  }
   auto const& nrppaTxnId = getNrppaTxnId(nrppa);
   auto const& supi       = this->get_nrppaTxnId2Supi(nrppaTxnId);
 

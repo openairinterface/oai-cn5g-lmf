@@ -26,6 +26,7 @@ class LMFApiServer {
  public:
   LMFApiServer(Pistache::Address address, lmf_app* lmf_app_inst)
       : m_httpEndpoint(std::make_shared<Pistache::Http::Endpoint>(address)) {
+    m_lmf_app = lmf_app_inst;
     m_router  = std::make_shared<Pistache::Rest::Router>();
     m_address = address.host() + ":" + (address.port()).toString();
 
@@ -41,6 +42,10 @@ class LMFApiServer {
   void shutdown();
 
  private:
+  lmf_app* m_lmf_app;
+  void assistance_control_handler(
+      const Pistache::Rest::Request& request,
+      Pistache::Http::ResponseWriter response);
   std::shared_ptr<Pistache::Http::Endpoint> m_httpEndpoint;
   std::shared_ptr<Pistache::Rest::Router> m_router;
   std::string m_address;

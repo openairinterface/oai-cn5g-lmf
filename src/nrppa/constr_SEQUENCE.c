@@ -1054,8 +1054,9 @@ int SEQUENCE_constraint(
           elm->type, memb_ptr, ctfailcb, app_key);
       if (ret) return ret;
     } else {
-      return elm->type->encoding_constraints.general_constraints(
+      int ret = elm->type->encoding_constraints.general_constraints(
           elm->type, memb_ptr, ctfailcb, app_key);
+      if (ret) return ret;
     }
   }
 

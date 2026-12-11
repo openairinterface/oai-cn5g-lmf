@@ -97,7 +97,8 @@ class LocationDetermination {
       NrppaPduShared nrppaPdu, NRPPATransactionID_t const& txnId,
       ProcedureCode_t const& procedureCode,
       std::vector<oai::_3gpp::model::GlobalRanNodeId> const& grnidl,
-      SRSConfiguration_t* const srsConfigurationBorrowed = nullptr);
+      SRSConfiguration_t* const srsConfigurationBorrowed = nullptr,
+      bool expect_response                               = true);
 
   // mapping between nrppa transaction and transaction type
   // TODO: use individual reponse object as value not ResposeType

@@ -232,7 +232,10 @@ lmf:
   positioning_wait_ms: 10000
   measurement_wait_ms: 10000
   support_features:
-    request_trp_info: no 
+    request_trp_info: no
+    # Include PCI, ARFCN and PRS configuration in TRP requests.
+    # Enable only when the RAN supports PRS reporting and has PRS configured.
+    request_prs_info: no
     determine_num_gnb: yes 
 
 ## DNN configuration

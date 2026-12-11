@@ -48,6 +48,7 @@ class lmf_app {
   void handle_determine_location(
       const oai::_3gpp::model::InputData& inputData, nlohmann::json& json_data,
       Pistache::Http::Code& code);
+  nlohmann::json handle_assistance_control(const nlohmann::json& request);
   bool handle_non_ue_n2info_nrppa_notification(NrppaPduShared nrppa);
   bool handle_n2info_nrppa_notification(std::string supi, NrppaPduShared nrppa);
 
@@ -114,6 +115,7 @@ class lmf_app {
   // std::map<GNB_ID, std::vector<TRP_ID_t>> trps = {{1, {1}}};
 
   // globalRanNodeList
+  std::mutex assistance_control_mutex;
   std::map<GnbId, Gnb> gnb;
   mutable std::mutex cv_m_gnb;
   std::condition_variable cv_gnb;
